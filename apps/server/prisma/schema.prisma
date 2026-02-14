@@ -1,0 +1,204 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// Enums
+enum TempEmailStatus {
+  active
+  expired
+  banned
+}
+
+enum GmailExportStatus {
+  pending
+  success
+  failed
+  skipped
+}
+
+enum VirusScanStatus {
+  pending
+  clean
+  infected
+  failed
+}
+
+enum UserRole {
+  user
+  admin
+}
+
+enum UserStatus {
+  active
+  suspended
+  banned
+}
+
+enum AbuseEntityType {
+  ip
+  email
+  user
+}
+
+enum AbuseViolationType {
+  rate_limit
+  spam
+  phishing
+  malware
+}
+
+enum AbuseSeverity {
+  low
+  medium
+  high
+  critical
+}
+
+enum AbuseActionTaken {
+  logged
+  blocked
+  banned
+}
+
+enum JobStatus {
+  queued
+  processing
+  completed
+  failed
+  dead_letter
+}
+
+// Models
+
+model TempEmail {
+  id             String          @id @default(uuid())
+  address        String          @unique
+  domain         String
+  createdAt      DateTime        @default(now())
+  expiresAt      DateTime
+  retentionDays  Int
+  forwardToGmail Boolean         @default(false)
+  userId         String?
+  status         TempEmailStatus
+  useCount       Int             @default(0)
+  lastUsedAt     DateTime?
+
+  user     User?          @relation(fields: [userId], references: [id])
+  messages EmailMessage[]
+
+  @@index([address])
+  @@index([domain])
+  @@index([expiresAt])
+  @@index([userId])
+}
+
+model EmailMessage {
+  id              String            @id @default(uuid())
+  tempEmailId     String
+  from            String
+  to              String
+  subject         String
+  htmlBody        String?
+  textBody        String
+  rawHeaders      Json
+  receivedAt      DateTime          @default(now())
+  spamScore       Float?
+  hasAttachments  Boolean           @default(false)
+  size            Int
+  gmailExportStatus GmailExportStatus @default(pending)
+  gmailExportedAt DateTime?
+  gmailMessageId  String?
+
+  tempEmail       TempEmail         @relation(fields: [tempEmailId], references: [id])
+  attachments     Attachment[]
+  gmailExportJob  GmailExportJob?
+
+  @@index([tempEmailId])
+  @@index([from])
+  @@index([receivedAt])
+}
+
+model Attachment {
+  id              String          @id @default(uuid())
+  emailMessageId  String
+  filename        String
+  mimeType        String
+  fileSize        Int
+  storageKey      String          @unique
+  storageUrl      String? // Presigned URL (not stored usually, but kept for cache if needed, though usually generated on fly)
+  uploadedAt      DateTime        @default(now())
+  virusScanStatus VirusScanStatus @default(pending)
+  virusScanResult Json?
+
+  emailMessage EmailMessage @relation(fields: [emailMessageId], references: [id])
+
+  @@index([emailMessageId])
+}
+
+model User {
+  id                  String     @id @default(uuid())
+  email               String     @unique
+  emailVerified       Boolean    @default(false)
+  gmailRefreshToken   String? // Encrypted
+  gmailTokenExpiresAt DateTime?
+  gmailTokenRevokedAt DateTime?
+  createdAt           DateTime   @default(now())
+  lastLoginAt         DateTime?
+  role                UserRole   @default(user)
+  status              UserStatus @default(active)
+  quotaEmailsPerDay   Int        @default(50)
+  quotaEmailsUsedToday Int       @default(0)
+  quotaResetAt        DateTime
+
+  tempEmails      TempEmail[]
+  gmailExportJobs GmailExportJob[]
+
+  @@index([email])
+}
+
+model AbuseLog {
+  id            String             @id @default(uuid())
+  entityType    AbuseEntityType
+  entityValue   String
+  violationType AbuseViolationType
+  metadata      Json?
+  detectedAt    DateTime           @default(now())
+  severity      AbuseSeverity
+  actionTaken   AbuseActionTaken
+
+  @@index([entityValue])
+  @@index([detectedAt])
+}
+
+model GmailExportJob {
+  id             String    @id @default(uuid())
+  emailMessageId String    @unique
+  userId         String
+  status         JobStatus @default(queued)
+  attempts       Int       @default(0)
+  lastAttemptAt  DateTime?
+  errorMessage   String?
+  quotaUnitsUsed Int?
+  createdAt      DateTime  @default(now())
+  completedAt    DateTime?
+
+  emailMessage EmailMessage @relation(fields: [emailMessageId], references: [id])
+  user         User         @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+}
+
+model DomainReputation {
+  id              String   @id @default(uuid())
+  domain          String   @unique
+  spfRecord       String?
+  dkimValid       Boolean  @default(false)
+  dmarcPolicy     String?
+  reputationScore Float    @default(0.5)
+  lastCheckedAt   DateTime
+  isBlacklisted   Boolean  @default(false)
+}
